@@ -125,7 +125,8 @@ function hasOnly(obj: Record<string, unknown>, required: string[], optional: str
 function x25519FromPem(pem: string, fp: string): KeyObject | null {
   try {
     const key = createPublicKey({ key: pem, format: 'pem' })
-    if (key.asymmetricKeyType !== 'x25519') return null
+    // Exactly an SPKI public key PEM: no private key, no trailing data.
+    if (key.asymmetricKeyType !== 'x25519' || publicPem(key).trim() !== pem.trim()) return null
     return fingerprint(key) === fp ? key : null
   } catch {
     return null

@@ -23,8 +23,9 @@ export type KeySelection =
   | { action: 'pin_conflict'; reason: string }
 
 const t = parseUtcSeconds
+// Ties on created_at break by fingerprint, not by the provider-controlled list order.
 const newest = (keys: EncryptionKeyBinding[]) =>
-  keys.reduce<EncryptionKeyBinding | undefined>((a, k) => (!a || t(k.created_at) > t(a.created_at) ? k : a), undefined)
+  keys.reduce<EncryptionKeyBinding | undefined>((a, k) => (!a || t(k.created_at) > t(a.created_at) || (t(k.created_at) === t(a.created_at) && k.fingerprint > a.fingerprint) ? k : a), undefined)
 
 /**
  * `validKeys`: bindings that passed verifyKeyBinding (an unsigned provider revocation
@@ -63,7 +64,7 @@ export function selectRecipientKey(i: {
   // 2. A signed revocation of the pinned key: only superseded_by, or a later key.
   const rev = revoked.get(pin.fingerprint)
   if (rev) {
-    if (rev.superseded_by !== undefined) return use(live.find((k) => k.fingerprint === rev.superseded_by), 'superseded_by key not served')
+    if (rev.superseded_by !== undefined) return use(later.find((k) => k.fingerprint === rev.superseded_by), 'superseded_by key not served, or not later than the revoked key')
     return use(newest(later), 'revoked, and no later key served')
   }
   // 1. Expired: never back to an earlier key.

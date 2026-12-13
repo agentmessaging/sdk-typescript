@@ -2,7 +2,7 @@
 // and every "random" value is SHA-256 of a label. `craft` is a second, low-level sealing
 // path that can break one rule at a time for the negative cases; the main vector checks
 // that it gives the same bytes as seal().
-import type { KeyObject } from 'node:crypto'
+import { createHmac, type KeyObject } from 'node:crypto'
 import { b64, b64u, canonicalJson, concat, payloadHash, sha256, utf8 } from '../src/e2e/encoding.ts'
 import { encryptContent, keySchedule, wrapInfo, wrapKey } from '../src/e2e/crypto.ts'
 import {
@@ -17,7 +17,8 @@ import {
   x25519PrivateFromRaw,
 } from '../src/e2e/keys.ts'
 import { pad, padme, paddedLength } from '../src/e2e/padding.ts'
-import { ENCRYPTED_MESSAGE_TEXT, innerCanonical, outerCanonical, seal } from '../src/e2e/seal.ts'
+import { ENCRYPTED_MESSAGE_TEXT, innerCanonical, outerCanonical, sealWith } from '../src/e2e/seal.ts'
+import { chachaSeal } from '../src/e2e/crypto.ts'
 import { classifyRecipient, nameCheck, type ClassifyInput } from '../src/e2e/policy.ts'
 import { selectRecipientKey, type CardKeys, type KeyPin } from '../src/e2e/keyselect.ts'
 import type { EncryptionKeyBinding, KeyRevocation } from '../src/e2e/keys.ts'
@@ -60,6 +61,27 @@ const T = { created: '2026-12-01T00:00:00Z', expires: '2027-03-01T00:00:00Z', se
 const MSG_ID = 'msg_1765620001_dd44ee'
 
 const BASE_PAYLOAD = { type: 'request', message: 'Please review the attached draft by Friday.', context: { matter: 'acme-renewal' } }
+
+/**
+ * RFC 9180 base-mode Seal of `pt` as if DH(skE, pkR) were 32 zero bytes, with enc = 0^32.
+ * Only an implementation that refuses the all-zero shared secret rejects the result;
+ * one that skips the check would unwrap it.
+ */
+function zeroDhWrap(pkR: Uint8Array, info: Uint8Array, pt: Uint8Array): { enc: Uint8Array; wrapped: Uint8Array } {
+  const I2OSP = (n: number, w: number) => { const b = new Uint8Array(w); for (let i = w - 1; i >= 0; i--, n >>= 8) b[i] = n & 0xff; return b }
+  const hmac = (k: Uint8Array, d: Uint8Array) => new Uint8Array(createHmac('sha256', k.length ? k : new Uint8Array(32)).update(d).digest())
+  const expand = (prk: Uint8Array, inf: Uint8Array, L: number) => { let t: Uint8Array = new Uint8Array(0), out: Uint8Array = new Uint8Array(0); for (let i = 1; out.length < L; i++) { t = hmac(prk, concat(t, inf, Uint8Array.of(i))); out = concat(out, t) } return out.subarray(0, L) }
+  const v1 = utf8('HPKE-v1')
+  const kem = concat(utf8('KEM'), I2OSP(0x20, 2))
+  const hpke = concat(utf8('HPKE'), I2OSP(0x20, 2), I2OSP(1, 2), I2OSP(3, 2))
+  const lx = (sid: Uint8Array, salt: Uint8Array, label: string, ikm: Uint8Array) => hmac(salt, concat(v1, sid, utf8(label), ikm))
+  const le = (sid: Uint8Array, prk: Uint8Array, label: string, inf: Uint8Array, L: number) => expand(prk, concat(I2OSP(L, 2), v1, sid, utf8(label), inf), L)
+  const enc = new Uint8Array(32)
+  const ss = le(kem, lx(kem, new Uint8Array(0), 'eae_prk', new Uint8Array(32)), 'shared_secret', concat(enc, pkR), 32)
+  const ctx = concat(Uint8Array.of(0), lx(hpke, new Uint8Array(0), 'psk_id_hash', new Uint8Array(0)), lx(hpke, new Uint8Array(0), 'info_hash', info))
+  const secret = lx(hpke, ss, 'secret', new Uint8Array(0))
+  return { enc, wrapped: chachaSeal(le(hpke, secret, 'key', ctx, 32), le(hpke, secret, 'base_nonce', ctx, 12), new Uint8Array(0), pt) }
+}
 
 interface CraftRecipient {
   pub: KeyObject
@@ -302,8 +324,14 @@ async function openCases(): Promise<OpenCase[]> {
   add(
     await one(
       'e2e-open-014',
-      'All-zero X25519 shared secret (enc is the all-zero point)',
-      { label: 'open-014', recipients: [{ pub: enc.bob, enc: new Uint8Array(32) }] },
+      'All-zero X25519 shared secret: enc is the all-zero point and wrapped_key is a valid HPKE ciphertext under the zero DH result, so only the zero check rejects it',
+      {
+        label: 'open-014',
+        recipients: [(() => {
+          const z = zeroDhWrap(rawPublicKey(enc.bob), wrapInfo(ALICE, BOB, fingerprint(enc.bob)), det('open-014 content key'))
+          return { pub: enc.bob, enc: z.enc, wrapped: z.wrapped }
+        })()],
+      },
       { ok: false, error: 'decryption_failed', step: 3 },
     ),
   )
@@ -402,6 +430,12 @@ async function openCases(): Promise<OpenCase[]> {
       { ok: false, error: 'replay', step: 9 },
     ),
   )
+  {
+    const m = (await craft({ label: 'open-030', keyId: 'dev-1' })).message
+    delete (m.envelope as Record<string, unknown>).key_id
+    // re-sign is not needed: key_id is not in the outer canonical string
+    add({ id: 'e2e-open-030', description: 'encrypted.sent_at and nonce present without envelope.key_id (person-only fields from a non-person)', steps: [{ message: m, receive: bobReceives(), expected: { ok: false, error: 'format_invalid', step: 2 } }] })
+  }
   add(
     await one(
       'e2e-open-029',
@@ -423,12 +457,13 @@ function bindingNegatives() {
   const { signature: _s, ...lf } = longUnsigned
   const long = { ...lf, signature: signIdentity(id.alice, signingInput.binding(lf)) }
   return [
-    { id: 'e2e-binding-neg-001', description: 'Expired binding', binding: mk({ created: '2026-09-01T00:00:00Z', expires: '2026-12-01T00:00:00Z' }), now, expected: 'not_used' },
-    { id: 'e2e-binding-neg-002', description: 'Binding on the revocation list the party knows', binding: mk({}), now, revoked: [fingerprint(enc.alice)], expected: 'not_used' },
-    { id: 'e2e-binding-neg-003', description: 'Binding signed by another identity key (mallory signs, alice is pinned)', binding: mk({ signer: id.mallory }), now, expected: 'not_used' },
-    { id: 'e2e-binding-neg-004', description: 'Field changed after signing', binding: tampered, now, expected: 'not_used' },
-    { id: 'e2e-binding-neg-005', description: 'created_at more than 5 minutes in the future', binding: mk({ created: '2026-12-13T10:06:00Z', expires: '2027-03-01T00:00:00Z' }), now, expected: 'not_used' },
-    { id: 'e2e-binding-neg-006', description: 'expires_at more than 180 days after created_at', binding: long, now, expected: 'not_used' },
+    { id: 'e2e-binding-neg-001', description: 'Expired binding', binding: mk({ created: '2026-09-01T00:00:00Z', expires: '2026-12-01T00:00:00Z' }), now, expected: 'not_used', reason: 'expired' },
+    { id: 'e2e-binding-neg-002', description: 'Binding on the revocation list the party knows', binding: mk({}), now, revoked: [fingerprint(enc.alice)], expected: 'not_used', reason: 'revoked' },
+    { id: 'e2e-binding-neg-003', description: 'Binding signed by another identity key (mallory signs, alice is pinned)', binding: mk({ signer: id.mallory }), now, expected: 'not_used', reason: 'identity_mismatch' },
+    { id: 'e2e-binding-neg-003b', description: "Binding naming alice's identity_fingerprint but signed by mallory", binding: (() => { const { signature: _x, ...f } = mk({}); return { ...f, signature: signIdentity(id.mallory, signingInput.binding(f)) } })(), now, expected: 'not_used', reason: 'signature_invalid' },
+    { id: 'e2e-binding-neg-004', description: 'Field changed after signing', binding: tampered, now, expected: 'not_used', reason: 'signature_invalid' },
+    { id: 'e2e-binding-neg-005', description: 'created_at more than 5 minutes in the future', binding: mk({ created: '2026-12-13T10:06:00Z', expires: '2027-03-01T00:00:00Z' }), now, expected: 'not_used', reason: 'created_in_future' },
+    { id: 'e2e-binding-neg-006', description: 'expires_at more than 180 days after created_at', binding: long, now, expected: 'not_used', reason: 'lifetime_over_180_days' },
   ].map((c) => ({ ...c, identity_public_key_hex: pubHex(id.alice) }))
 }
 
@@ -452,6 +487,7 @@ function keySelectionCases() {
     { id: 'e2e-keysel-008', description: 'Agent Card issued before the pin: ignored', served: [OLD], pin: pinOn(NEW), card: { issued_at: '2026-12-01T12:00:00Z', encryption_keys: [OLD.fingerprint] } },
     { id: 'e2e-keysel-009', description: 'Fresh Agent Card names an older key: the only signed way back', served: [OLD], pin: pinOn(NEW), card: { issued_at: '2026-12-12T00:00:00Z', encryption_keys: [OLD.fingerprint] } },
     { id: 'e2e-keysel-010', description: 'Fresh Agent Card with no encryption key: a deliberate stop', served: [], pin: pinOn(NEW), card: { issued_at: '2026-12-12T00:00:00Z', encryption_keys: [] } },
+    { id: 'e2e-keysel-012', description: 'Signed revocation of the newest key names an older key as superseded_by: not followed', served: [OLD], revocations: [rev(NEW, OLD)], pin: pinOn(NEW) },
     { id: 'e2e-keysel-011', description: 'Pinned key expired; only an older key served', served: [OLD], pin: { ...pinOn(NEW), expires_at: '2026-12-12T00:00:00Z' } },
   ]
   return raw.map((c) => {
@@ -468,7 +504,7 @@ function keySelectionCases() {
     const want: Record<string, string> = {
       'e2e-keysel-001': 'use:new', 'e2e-keysel-002': 'use:newer', 'e2e-keysel-003': 'pin_conflict', 'e2e-keysel-004': 'pin_conflict',
       'e2e-keysel-005': 'use:newer', 'e2e-keysel-006': 'pin_conflict', 'e2e-keysel-007': 'pin_conflict', 'e2e-keysel-008': 'pin_conflict',
-      'e2e-keysel-009': 'use:old', 'e2e-keysel-010': 'stopped', 'e2e-keysel-011': 'pin_conflict',
+      'e2e-keysel-009': 'use:old', 'e2e-keysel-010': 'stopped', 'e2e-keysel-011': 'pin_conflict', 'e2e-keysel-012': 'pin_conflict',
     }
     const got = c.expected.action === 'use' ? 'use:' + (c.expected as { fingerprint: string }).fingerprint.slice(7).replace(/A+=$/, '') : c.expected.action
     if (got !== want[c.id]) throw new Error(`${c.id}: got ${got}, want ${want[c.id]}`)
@@ -526,7 +562,7 @@ export async function buildVectors() {
     recipients: [{ publicKey: enc.bob }],
     now: new Date(T.sent),
   }
-  const sealed = await seal(sealInput, { sealedNonce: det('message nonce', 16), contentKey: det('message content key'), ephemeralIkm: [det('message ikmE 0')] })
+  const sealed = await sealWith(sealInput, { sealedNonce: det('message nonce', 16), contentKey: det('message content key'), ephemeralIkm: [det('message ikmE 0')] })
   const crafted = await craft({ label: 'message', inReplyTo: 'msg_1765620000_aa11bb' })
   const wire = { envelope: { ...sealed.envelope, id: MSG_ID, timestamp: T.ts, thread_id: MSG_ID }, payload: sealed.payload }
   if (canonicalJson(wire) !== canonicalJson(crafted.message)) throw new Error('seal() and craft() disagree')

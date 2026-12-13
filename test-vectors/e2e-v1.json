@@ -91,6 +91,7 @@
         },
         "now": "2026-12-13T10:00:00Z",
         "expected": "not_used",
+        "reason": "expired",
         "identity_public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
       },
       {
@@ -111,6 +112,7 @@
           "SHA256:MAyclgO5Kks57TlYv5JAEUgE20/TcwEsDKR0MtY0Ja4="
         ],
         "expected": "not_used",
+        "reason": "revoked",
         "identity_public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
       },
       {
@@ -128,6 +130,25 @@
         },
         "now": "2026-12-13T10:00:00Z",
         "expected": "not_used",
+        "reason": "identity_mismatch",
+        "identity_public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+      },
+      {
+        "id": "e2e-binding-neg-003b",
+        "description": "Binding naming alice's identity_fingerprint but signed by mallory",
+        "binding": {
+          "key_algorithm": "X25519",
+          "public_key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAhSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=\n-----END PUBLIC KEY-----\n",
+          "fingerprint": "SHA256:MAyclgO5Kks57TlYv5JAEUgE20/TcwEsDKR0MtY0Ja4=",
+          "suite": "amp-e2e-v1",
+          "identity_fingerprint": "SHA256:If4x36FUomFia/hUBG/SJxt77UtqvkWqWId+9H+XIbk=",
+          "created_at": "2026-12-01T00:00:00Z",
+          "expires_at": "2027-03-01T00:00:00Z",
+          "signature": "HFH+o5+waX9Z11zjhy3vkBfOhfUh3UQ6AJv8ZmqnuYpSFuLZBfS+kym2CrBC1V1wIwN/DfIj7Zo/JYcmBn/ACw=="
+        },
+        "now": "2026-12-13T10:00:00Z",
+        "expected": "not_used",
+        "reason": "signature_invalid",
         "identity_public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
       },
       {
@@ -145,6 +166,7 @@
         },
         "now": "2026-12-13T10:00:00Z",
         "expected": "not_used",
+        "reason": "signature_invalid",
         "identity_public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
       },
       {
@@ -162,6 +184,7 @@
         },
         "now": "2026-12-13T10:00:00Z",
         "expected": "not_used",
+        "reason": "created_in_future",
         "identity_public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
       },
       {
@@ -179,6 +202,7 @@
         },
         "now": "2026-12-13T10:00:00Z",
         "expected": "not_used",
+        "reason": "lifetime_over_180_days",
         "identity_public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
       }
     ]
@@ -1077,7 +1101,7 @@
     },
     {
       "id": "e2e-open-014",
-      "description": "All-zero X25519 shared secret (enc is the all-zero point)",
+      "description": "All-zero X25519 shared secret: enc is the all-zero point and wrapped_key is a valid HPKE ciphertext under the zero DH result, so only the zero check rejects it",
       "steps": [
         {
           "message": {
@@ -1089,7 +1113,7 @@
               "subject": "encrypted",
               "priority": "normal",
               "timestamp": "2026-12-13T10:00:01Z",
-              "signature": "yKqM5YgfuZGDLdv3yCd1zMg1v5efSPb5O8L245Qff3lQMNerG1+WLAPJEZNJuQkfnRkLfUWr1Q6hoflodyqMCg==",
+              "signature": "zMhKvSzB+uPJ3G810EEla1v2+9PENUefdy9IHN5MzZsKudKjLyhLxrMXUEZ0DqWYmhf+2I4jcxLiqHO/bN5nDQ==",
               "thread_id": "msg_1765620001_dd44ee"
             },
             "payload": {
@@ -1101,7 +1125,7 @@
                   {
                     "fingerprint": "SHA256:815WFhYKML88bnn6c8V21AIF6Pw7pOHG3Pk+a5joV7Q=",
                     "enc": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-                    "wrapped_key": "p2p117qzjywnC4mJLAFgTn907bvKB6jPkEwnyI06Hx4S6rgBlvTQgB-3P1duAMLK"
+                    "wrapped_key": "jTc4vajFc10HLqQfUnevRuVVoib77ZkDQFwF43s8uxCayV2EUOIG8ewD2xI7lWQp"
                   }
                 ],
                 "key_commitment": "vWO8UbH2N6U6blfrLtOdYPzWxNYxlaRyB7rlMFOV0_Y",
@@ -1971,6 +1995,58 @@
       ]
     },
     {
+      "id": "e2e-open-030",
+      "description": "encrypted.sent_at and nonce present without envelope.key_id (person-only fields from a non-person)",
+      "steps": [
+        {
+          "message": {
+            "envelope": {
+              "version": "amp/0.2",
+              "id": "msg_1765620001_dd44ee",
+              "from": "alice@acme.example.com",
+              "to": "bob@beta.example.net",
+              "subject": "encrypted",
+              "priority": "normal",
+              "timestamp": "2026-12-13T10:00:01Z",
+              "signature": "Dy9InRZGVR41F7GnZOq/h4cEYo5hRZByDtFyOkGrUP3oKcDUiU909cbaY24aEu220idTrbUbYV+R3GkNo9rNDQ==",
+              "thread_id": "msg_1765620001_dd44ee"
+            },
+            "payload": {
+              "type": "encrypted",
+              "message": "This message is end-to-end encrypted (AMP Section 14).",
+              "encrypted": {
+                "suite": "amp-e2e-v1",
+                "recipients": [
+                  {
+                    "fingerprint": "SHA256:815WFhYKML88bnn6c8V21AIF6Pw7pOHG3Pk+a5joV7Q=",
+                    "enc": "zO3A3fYmP8oeGmtT3l29dWHAHJ68nOXr7nN6ek2JOls",
+                    "wrapped_key": "qFG0gzXmL5rU0OsY7vxd2rGXbBQikmMc81tuE4ATXWLXcUHNw0N5Oeg1CtD2DU5Z"
+                  }
+                ],
+                "key_commitment": "rj3t9Zc8XpmTzVghJBHdbuJb9eHyAMWsSSIosx5haRk",
+                "ciphertext": "Iy3sKaO2-6tDUbf2svZqLkgVu1g2tpfWugxEB3b1nBKzX29niaAzGxODM5xuLsQ-zl-YraRUg9I_AEgph854RcIDhmALdLArelHpVljIugWLx1E07r7mO8gjh3vbI93TzVj2ug2UoxwU-u1CFwdLgoBI2wRmhLg001pJ7VpkXVTtYpf6PSqugKpboYUswbX8la43RdgKu3BMS53uSZ4UwIJHDok6zjFoUkP-XV0NQDjctNUkgTC1x8xlV9tVvF9d08O32pVF9356y-zG9AsH_7Vjhl8oHf5xS7bVULkqI13CyUcz1LhkBytLhyUVhtb-3QcYRZpwrrVq8Sphk-hMeN7OIhc969tntBXelioM9VQMTi-LJT2qz0pf7GUrax1eA5PxAKgwtcJWNsTidXeMDnLuyJ4YPCSgdEk4rRfjbmLP70YkCR3YdHGu6Kwow5doLzru4O08RGJVgZhu7DOK6u2oqjvX0vTOrvvqvm-bLCW_gbBrgBe1sYb1oq3GWcWE",
+                "sent_at": "2026-12-13T10:00:00Z",
+                "nonce": "mPZmlv-_Q7OMoDuDtT8HIg"
+              }
+            }
+          },
+          "receive": {
+            "own_address": "bob@beta.example.net",
+            "own_keys": [
+              "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"
+            ],
+            "sender_public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+            "received_at": "2026-12-13T10:00:02Z"
+          },
+          "expected": {
+            "ok": false,
+            "error": "format_invalid",
+            "step": 2
+          }
+        }
+      ]
+    },
+    {
       "id": "e2e-open-029",
       "description": "An entry the recipient does not know is reported in unknown_keys",
       "steps": [
@@ -2275,6 +2351,33 @@
       "now": "2026-12-13T10:00:00Z",
       "expected": {
         "action": "stopped"
+      }
+    },
+    {
+      "id": "e2e-keysel-012",
+      "description": "Signed revocation of the newest key names an older key as superseded_by: not followed",
+      "served": [
+        {
+          "fingerprint": "SHA256:oldAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "created_at": "2026-11-01T00:00:00Z",
+          "expires_at": "2027-06-01T00:00:00Z"
+        }
+      ],
+      "revocations": [
+        {
+          "fingerprint": "SHA256:newAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "superseded_by": "SHA256:oldAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        }
+      ],
+      "pin": {
+        "fingerprint": "SHA256:newAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "created_at": "2026-12-01T00:00:00Z",
+        "expires_at": "2027-06-01T00:00:00Z",
+        "pinned_at": "2026-12-02T00:00:00Z"
+      },
+      "now": "2026-12-13T10:00:00Z",
+      "expected": {
+        "action": "pin_conflict"
       }
     },
     {

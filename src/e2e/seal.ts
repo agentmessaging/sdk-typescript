@@ -118,12 +118,18 @@ function validate(i: SealInput): void {
   if (typeof i.payload?.type !== 'string' || typeof i.payload?.message !== 'string') throw new E2EError('bad_payload', 'payload needs type and message')
   if (i.payload.type === 'encrypted') throw new E2EError('bad_payload', 'payload type "encrypted" is reserved')
   if (i.recipients.length < 1 || i.recipients.length > MAX_RECIPIENTS) throw new E2EError('bad_recipients', `1 to ${MAX_RECIPIENTS} recipient keys`)
+  if (!i.recipients.every((r) => r.publicKey?.asymmetricKeyType === 'x25519')) throw new E2EError('bad_recipients', 'recipient keys must be X25519')
   if (i.recipients.filter((r) => r.role === 'archive').length > 1) throw new E2EError('bad_recipients', 'at most one archive entry')
   // 14.5.2 states no other field rule for in_reply_to; keep a v1 message id shape
   if (i.inReplyTo !== undefined && !/^msg_[0-9]+_[a-zA-Z0-9]+$/.test(i.inReplyTo)) throw new E2EError('bad_in_reply_to', 'in_reply_to is not a message id')
 }
 
-export async function seal(input: SealInput, unsafe?: UnsafeDeterminism): Promise<SealResult> {
+export function seal(input: SealInput): Promise<SealResult> {
+  return sealWith(input)
+}
+
+/** Internal: seal with fixed randomness for test vectors. Not exported from the package index. */
+export async function sealWith(input: SealInput, unsafe?: UnsafeDeterminism): Promise<SealResult> {
   validate(input)
   const { from, to, priority } = input
   const rand = (n: number, fixed?: Uint8Array) => (fixed ? Uint8Array.from(fixed) : new Uint8Array(randomBytes(n)))

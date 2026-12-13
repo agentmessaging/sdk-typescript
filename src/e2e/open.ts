@@ -44,6 +44,9 @@ export interface E2ERecord {
   archive_keys?: string[]
   unknown_keys?: string[]
   sent_at?: string
+  /** The sealed nonce, needed with sent_at to verify the inner signature again (not in the 14.6.1 table: spec issue). */
+  nonce?: string
+  key_id?: string
   outer_signature?: string
   outer_payload_hash?: string
   ciphertext_sha256?: string
@@ -88,6 +91,8 @@ export type OpenResult =
   | { ok: false; error: OpenFailure; step: number; e2e: E2ERecord }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+/** 04: IDs are opaque; only reject what is unsafe in a file path. */
+const safeId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 128 && !/[\/\\\0|]|\.\./.test(v)
 const onlyKeys = (o: Record<string, unknown>, allowed: string[]) => Object.keys(o).every((k) => allowed.includes(k))
 
 class Fail extends Error {
@@ -118,7 +123,8 @@ function decodeExact(s: unknown, len?: number): Uint8Array {
 function checkFormat(env: Record<string, unknown>, payload: unknown): EncryptedPayload {
   const F = () => new Fail('format_invalid', 2)
   if (!versionOk(env.version)) throw F()
-  for (const a of [env.from, env.to]) if (typeof a !== 'string' || a !== a.toLowerCase()) throw F()
+  // No NUL or |: they separate fields in info, aad and the signed strings.
+  for (const a of [env.from, env.to]) if (typeof a !== 'string' || !a || a !== a.toLowerCase() || /[\0|]/.test(a)) throw F()
   // 14.4: visible subject is the fixed string, in_reply_to is omitted (see spec issue list)
   if (env.subject !== 'encrypted' || env.in_reply_to !== undefined) throw F()
   if (!isObj(payload) || !onlyKeys(payload, ['type', 'message', 'encrypted'])) throw F()
@@ -148,9 +154,11 @@ function checkFormat(env: Record<string, unknown>, payload: unknown): EncryptedP
   if (e.attachment_ids !== undefined) {
     const ids = e.attachment_ids
     if (!Array.isArray(ids) || ids.length > 10 || new Set(ids).size !== ids.length) throw F()
-    if (!ids.every((id) => typeof id === 'string' && /^att_[0-9]+_[a-f0-9]+$/.test(id))) throw F()
+    if (!ids.every(safeId)) throw F()
   }
   if ((e.sent_at === undefined) !== (e.nonce === undefined)) throw F()
+  // 14.5.3: REQUIRED for a person sender (envelope.key_id), omitted by others
+  if ((env.key_id !== undefined) !== (e.sent_at !== undefined)) throw F()
   if (e.sent_at !== undefined && (typeof e.sent_at !== 'string' || !UTC_SECONDS_RE.test(e.sent_at))) throw F()
   if (e.nonce !== undefined && (typeof e.nonce !== 'string' || e.nonce.length < 22)) throw F()
   return payload as unknown as EncryptedPayload
@@ -312,11 +320,15 @@ async function openSteps(input: OpenInput): Promise<OpenResult> {
       if ((await input.replay.has('ct:' + ctHash)) || (await input.replay.has('sig:' + sigHash))) throw new Fail('replay', 10)
       // 11. v1 replay rules on envelope.id and timestamp
       const id = env.id
-      if (typeof id !== 'string' || !/^msg_[0-9]+_[a-f0-9]+$/.test(id) || (await input.replay.has('id:' + id))) throw new Fail('replay', 11)
+      if (!safeId(id)) throw new Fail('format_invalid', 11)
+      if (await input.replay.has('id:' + id)) throw new Fail('replay', 11)
       if (!input.fromRelay && (ts < recv - 5 * MIN || ts > recv + MIN)) throw new Fail('replay', 11)
       // Record only once every check has passed, so a rejected message cannot block the real one.
-      await input.replay.add('ct:' + ctHash, recv + REPLAY_WINDOW_MS)
-      await input.replay.add('sig:' + sigHash, recv + REPLAY_WINDOW_MS)
+      // Long enough that 9b rejects the message on its own before the entry expires.
+      const until = Math.max(recv, sent) + REPLAY_WINDOW_MS + MIN
+      // shortcut: has() then add() is not atomic; a store shared by concurrent intakes needs an add-if-absent or a lock.
+      await input.replay.add('ct:' + ctHash, until)
+      await input.replay.add('sig:' + sigHash, until)
       await input.replay.add('id:' + id, recv + ID_TTL_MS)
     }
   }
@@ -334,6 +346,8 @@ async function openSteps(input: OpenInput): Promise<OpenResult> {
     ...(archive.length ? { archive_keys: archive } : {}),
     ...(unknown.length ? { unknown_keys: unknown } : {}),
     sent_at: sealed.sent_at,
+    nonce: sealed.nonce,
+    ...(sealed.key_id !== undefined ? { key_id: sealed.key_id } : {}),
     outer_signature: env.signature as string,
     outer_payload_hash: outerHash,
     ciphertext_sha256: ctHash,

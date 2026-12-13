@@ -210,5 +210,13 @@ payload2 = {"type": "encrypted", "message": "This message is end-to-end encrypte
 check("rebuilt encrypted payload", payload2, pl)
 check("rebuilt outer signature", b64(alice.sign(f"{inp['from']}|{inp['to']}|encrypted|{inp['priority']}||{payload_hash(payload2)}".encode())), env["signature"])
 
+# open-014: an HPKE that skipped the all-zero check would unwrap this entry, so the vector
+# separates implementations with and without the check.
+c14 = next(c for c in V["e2e_open"] if c["id"] == "e2e-open-014")["steps"][0]["message"]
+r14, e14 = c14["payload"]["encrypted"]["recipients"][0], c14["envelope"]
+pk_bob = xk(K["bob_encryption_hex"]).public_key().public_bytes(**RAW)
+key14, nonce14 = schedule(shared_secret(bytes(32), unb64u(r14["enc"]), pk_bob), wrap_info(e14["from"], e14["to"], r14["fingerprint"]))
+check("open-014 unwraps without the zero check", ChaCha20Poly1305(key14).decrypt(nonce14, unb64u(r14["wrapped_key"]), b""), det("open-014 content key"))
+
 print(f"\n{'FAILED: ' + str(fails) if fails else 'all checks agree'}")
 sys.exit(1 if fails else 0)

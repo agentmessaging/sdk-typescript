@@ -102,6 +102,8 @@ export function decideSend(i: DecideInput): Decision {
   const K = i.capabilityOnRoute && i.validKey
   if (K) {
     if (i.senderMode !== 'none' || i.recipientRequired) return { action: 'encrypt' }
+    // 14.9.6 rule 1: an unsigned, weaker published policy must not turn a pinned "required" into plaintext
+    if (i.pin?.encryptionCapable && i.pin.pinnedRequired) return { action: 'pin_conflict' }
     return { action: 'plaintext', internalOnly: i.class === 'internal' }
   }
   if (i.senderMode === 'required' || i.recipientRequired) {

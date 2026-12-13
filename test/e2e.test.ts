@@ -76,7 +76,7 @@ test('e2e_message: bob opens the full message and gets the sealed content back',
     priority: s.envelope.priority as string,
     in_reply_to: s.envelope.in_reply_to as string,
     sent_at: s.security.e2e.sent_at!,
-    nonce: V.e2e_message.expected.sealed_content.nonce,
+    nonce: s.security.e2e.nonce!,
     payloadHash: payloadHash(s.payload),
   })
   assert.equal(str, V.e2e_message.expected.inner_canonical)
@@ -110,7 +110,7 @@ test('e2e_key_binding: the binding verifies; each negative case is not used', ()
   assert.equal(verifyKeyBinding(V.e2e_key_binding.binding.expected, { identityPublicKey: alice, now }).ok, true)
   for (const n of V.e2e_key_binding.negative) {
     const r = verifyKeyBinding(n.binding, { identityPublicKey: edPub(n.identity_public_key_hex), now: new Date(n.now), isRevoked: (fp) => (n.revoked ?? []).includes(fp) })
-    assert.equal(r.ok, false, n.id)
+    assert.deepEqual(r.ok ? 'ok' : r.reason, n.reason, n.id)
   }
   // the person form: key_id must match the device key the caller names
   const dev = ed25519PrivateFromSeed(unhex(V.keys.alice_identity_hex))
@@ -202,6 +202,8 @@ test('seal refuses bad input', async () => {
   await assert.rejects(seal({ ...base, to: 'Bob@beta.example.net' }), E2EError)
   await assert.rejects(seal({ ...base, to: '_provider' }), E2EError)
   await assert.rejects(seal({ ...base, recipients: [] }), E2EError)
+  await assert.rejects(seal({ ...base, recipients: [{ publicKey: createPublicKey(alice) }] }), E2EError)
+  assert.equal(seal.length, 1, 'no test hook on the public seal')
   await assert.rejects(seal({ ...base, recipients: Array.from({ length: 17 }, () => ({ publicKey: generateEncryptionKey().publicKey })) }), E2EError)
   await assert.rejects(seal({ ...base, recipients: [{ publicKey: k }, { publicKey: k }] }), E2EError)
   await assert.rejects(seal({ ...base, payload: { type: 'encrypted', message: 'm' } }), E2EError)
@@ -234,6 +236,8 @@ test('policy: the 14.9.4 decision table, row by row', () => {
   assert.deepEqual(decideSend({ class: ext, senderMode: 'required', recipientRequired: false, ...noKey }), { action: 'refuse', code: 'encryption_key_invalid' })
   assert.deepEqual(decideSend({ class: ext, senderMode: 'optional', recipientRequired: true, ...noKey }), { action: 'refuse', code: 'encryption_key_invalid' })
   assert.deepEqual(decideSend({ class: ext, senderMode: 'optional', recipientRequired: false, ...noKey }), { action: 'plaintext', internalOnly: false })
+  // pin rule with K=yes: a rewritten, weaker published policy must not give plaintext
+  assert.deepEqual(decideSend({ class: ext, senderMode: 'none', recipientRequired: false, ...K, pin: { encryptionCapable: true, pinnedRequired: true } }), { action: 'pin_conflict' })
   // pin rule: resolution dropped the keys of a pinned encryption-capable address
   assert.deepEqual(decideSend({ class: ext, senderMode: 'optional', recipientRequired: false, ...noKey, pin: { encryptionCapable: true, pinnedRequired: false } }), { action: 'pin_conflict' })
   assert.deepEqual(decideSend({ class: ext, senderMode: 'none', recipientRequired: false, ...noKey, pin: { encryptionCapable: true, pinnedRequired: true } }), { action: 'pin_conflict' })
