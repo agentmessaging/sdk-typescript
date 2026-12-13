@@ -84,6 +84,35 @@ client.subscribe((message) => {
 - [ ] Zero dependencies core
 - [ ] ESM and CommonJS builds
 
+## End-to-end encryption core (draft)
+
+`src/e2e/` is the first working module: the cryptographic core of AMP
+[section 14, End-to-End Encryption](https://github.com/agentmessaging/protocol/pull/45)
+(suite `amp-e2e-v1`). The spec is a draft, so this code is too. Do not use it for
+real secrets yet.
+
+- Keys: `generateEncryptionKey`, `createKeyBinding` / `verifyKeyBinding`,
+  `createKeyRevocation` / `verifyKeyRevocation`, `createArchiveStatement` /
+  `verifyArchiveStatement`.
+- Messages: `seal` (sign, encrypt, sign) and `open` (the recipient checks of 14.6,
+  in order, with a replay store).
+- Policy (pure functions): `classifyRecipient`, `effectiveModes`, `decideSend`,
+  `checkPlaintextAtRecipient`, `selectRecipientKey` (pin and rollback rules).
+- Not in this version: attachment encryption (age payload) and archive records.
+  They throw `not_in_v1`. Identity keys must be Ed25519.
+
+HPKE comes from [`hpke`](https://github.com/panva/hpke) (no dependencies). X25519,
+Ed25519, HKDF and ChaCha20-Poly1305 come from `node:crypto` (OpenSSL). Node 24 or later.
+
+Test vectors: `test-vectors/e2e-v1.json`, built by `npm run vectors` and checked by
+an independent Python implementation (`scripts/crosscheck.py`), which also runs every
+recipient case through its own `open`.
+
+```bash
+npm ci && npm test
+pip install cryptography && python3 scripts/crosscheck.py
+```
+
 ## Type Definitions (Preview)
 
 ```typescript

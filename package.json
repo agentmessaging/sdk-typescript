@@ -1,0 +1,33 @@
+{
+  "name": "@agentmessaging/sdk",
+  "version": "0.0.1",
+  "private": true,
+  "description": "TypeScript SDK for the Agent Messaging Protocol (AMP). First module: end-to-end encryption core (spec section 14, draft).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    "./e2e": {
+      "types": "./dist/e2e/index.d.ts",
+      "default": "./dist/e2e/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.ts",
+    "vectors": "node scripts/gen-vectors.ts"
+  },
+  "dependencies": {
+    "hpke": "1.1.10"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
