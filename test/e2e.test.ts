@@ -257,3 +257,10 @@ test('not in v1: attachments and archive records fail loudly', () => {
   assert.throws(() => encryptAttachment(new Uint8Array(1)), (e: unknown) => e instanceof E2EError && e.code === 'not_in_v1')
   assert.throws(() => buildArchiveRecord(), (e: unknown) => e instanceof E2EError && e.code === 'not_in_v1')
 })
+
+test('replay: two intakes of one message at the same time, exactly one is accepted', async () => {
+  const m = V.e2e_message
+  const replay = new MemoryReplayStore(() => Date.parse('2026-12-13T10:00:02Z'))
+  const rs = await Promise.all([openFromVector(m.expected.message, m.receive, replay), openFromVector(m.expected.message, m.receive, replay)])
+  assert.deepEqual(rs.map((r) => (r.ok ? 'ok' : r.error)).sort(), ['ok', 'replay'])
+})

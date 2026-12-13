@@ -105,7 +105,8 @@ HPKE comes from [`hpke`](https://github.com/panva/hpke) (no dependencies). X2551
 Ed25519, HKDF and ChaCha20-Poly1305 come from `node:crypto` (OpenSSL). Node 24 or later.
 
 Test vectors: `test-vectors/e2e-v1.json`, built by `npm run vectors` and checked by
-an independent Python implementation (`scripts/crosscheck.py`).
+an independent Python implementation (`scripts/crosscheck.py`), which also runs every
+recipient case through its own `open`.
 
 ```bash
 npm ci && npm test

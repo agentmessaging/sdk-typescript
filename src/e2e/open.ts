@@ -13,10 +13,16 @@ const MIN = 60_000
 export const REPLAY_WINDOW_MS = 7 * 24 * 60 * MIN + 5 * MIN
 const ID_TTL_MS = 24 * 60 * MIN
 
-/** Replay cache. Persist it across restarts in production (07 - Replay Protection). */
+/**
+ * Replay cache. Persist it across restarts in production (07 - Replay Protection).
+ * `addIfAbsent` MUST be atomic: if any key is present it adds nothing and returns false,
+ * else it adds every key and returns true. Two intakes of one message at the same time
+ * then cannot both be accepted. A store shared between processes needs a lock or a
+ * unique-insert transaction for it.
+ */
 export interface ReplayStore {
   has(key: string): boolean | Promise<boolean>
-  add(key: string, expiresAtMs: number): void | Promise<void>
+  addIfAbsent(entries: Array<{ key: string; expiresAtMs: number }>): boolean | Promise<boolean>
 }
 
 export class MemoryReplayStore implements ReplayStore {
@@ -32,8 +38,11 @@ export class MemoryReplayStore implements ReplayStore {
     this.#m.delete(key)
     return false
   }
-  add(key: string, expiresAtMs: number): void {
-    this.#m.set(key, expiresAtMs)
+  // Synchronous, so atomic within one JavaScript process.
+  addIfAbsent(entries: Array<{ key: string; expiresAtMs: number }>): boolean {
+    if (entries.some((e) => this.has(e.key))) return false
+    for (const e of entries) this.#m.set(e.key, e.expiresAtMs)
+    return true
   }
 }
 
@@ -320,16 +329,18 @@ async function openSteps(input: OpenInput): Promise<OpenResult> {
       if ((await input.replay.has('ct:' + ctHash)) || (await input.replay.has('sig:' + sigHash))) throw new Fail('replay', 10)
       // 11. v1 replay rules on envelope.id and timestamp
       const id = env.id
-      if (!safeId(id)) throw new Fail('format_invalid', 11)
-      if (await input.replay.has('id:' + id)) throw new Fail('replay', 11)
+      if (!safeId(id) || (await input.replay.has('id:' + id))) throw new Fail('replay', 11)
       if (!input.fromRelay && (ts < recv - 5 * MIN || ts > recv + MIN)) throw new Fail('replay', 11)
       // Record only once every check has passed, so a rejected message cannot block the real one.
       // Long enough that 9b rejects the message on its own before the entry expires.
       const until = Math.max(recv, sent) + REPLAY_WINDOW_MS + MIN
-      // shortcut: has() then add() is not atomic; a store shared by concurrent intakes needs an add-if-absent or a lock.
-      await input.replay.add('ct:' + ctHash, until)
-      await input.replay.add('sig:' + sigHash, until)
-      await input.replay.add('id:' + id, recv + ID_TTL_MS)
+      // The checks above give the precise step; this atomic add closes the race between two intakes.
+      const added = await input.replay.addIfAbsent([
+        { key: 'ct:' + ctHash, expiresAtMs: until },
+        { key: 'sig:' + sigHash, expiresAtMs: until },
+        { key: 'id:' + id, expiresAtMs: recv + ID_TTL_MS },
+      ])
+      if (!added) throw new Fail('replay', 10)
     }
   }
 

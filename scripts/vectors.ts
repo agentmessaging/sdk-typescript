@@ -124,6 +124,11 @@ interface Craft {
   visibleSentAt?: string
   envelopeId?: string
   timestamp?: string
+  /** Visible subject and in_reply_to, signed by the outer signature (default: "encrypted", absent). */
+  envSubject?: string
+  envInReplyTo?: string
+  /** Person sender without the visible encrypted.sent_at and nonce. */
+  noPersonFields?: boolean
   /** Change the envelope after the outer signature. */
   afterSign?: (env: Record<string, unknown>) => void
 }
@@ -177,18 +182,21 @@ async function craft(c: Craft) {
     key_commitment: b64u(keyCommitment),
     ciphertext: b64u(ciphertext),
     ...(c.attachmentIds ? { attachment_ids: c.attachmentIds } : {}),
-    ...(c.keyId ? { sent_at: c.visibleSentAt ?? sentAt, nonce: b64u(det(c.label + ' person nonce', 16)) } : {}),
+    ...(c.keyId && !c.noPersonFields ? { sent_at: c.visibleSentAt ?? sentAt, nonce: b64u(det(c.label + ' person nonce', 16)) } : {}),
   }
   const wirePayload = { type: 'encrypted', message: ENCRYPTED_MESSAGE_TEXT, encrypted: encryptedObj }
   const outerHash = payloadHash(wirePayload)
-  const outerString = outerCanonical(from, to, priority, outerHash)
+  const outerString = c.envSubject !== undefined || c.envInReplyTo !== undefined
+    ? [from, to, c.envSubject ?? 'encrypted', priority, c.envInReplyTo ?? '', outerHash].join('|')
+    : outerCanonical(from, to, priority, outerHash)
   const envId = c.envelopeId ?? MSG_ID
   const envelope: Record<string, unknown> = {
     version: c.version ?? 'amp/0.2',
     id: envId,
     from,
     to,
-    subject: 'encrypted',
+    subject: c.envSubject ?? 'encrypted',
+    ...(c.envInReplyTo !== undefined ? { in_reply_to: c.envInReplyTo } : {}),
     priority,
     timestamp: c.timestamp ?? T.ts,
     signature: signIdentity(c.outerKey ?? id.alice, utf8(outerString)),
@@ -380,7 +388,7 @@ async function openCases(): Promise<OpenCase[]> {
     const m = (await craft(c)).message
     const late = bobReceives({ received_at: '2026-12-13T10:00:02Z', from_relay: true })
     add({ id: 'e2e-open-021', description: 'sent_at 8 days older than the agent\'s own receive time at intake', steps: [{ message: m, receive: late, expected: { ok: false, error: 'replay', step: 9 } }] })
-    add({ id: 'e2e-open-022', description: 'The same message with history mode on: kept, marked history (shown, never acted on)', steps: [{ message: m, receive: { ...late, allow_history: true }, expected: { ok: true, history: true } }] })
+    add({ id: 'e2e-open-022', description: 'The same message with history mode on: kept, marked history (shown, never acted on); steps 10 and 11 record nothing, so a second intake is history again, not replay', steps: [{ message: m, receive: { ...late, allow_history: true }, expected: { ok: true, history: true } }, { message: m, receive: { ...late, allow_history: true }, expected: { ok: true, history: true } }] })
   }
   {
     const a = await craft({ label: 'open-023', nonceLabel: 'open-023 a', contentKeyLabel: 'open-023 a' })
@@ -436,6 +444,20 @@ async function openCases(): Promise<OpenCase[]> {
     // re-sign is not needed: key_id is not in the outer canonical string
     add({ id: 'e2e-open-030', description: 'encrypted.sent_at and nonce present without envelope.key_id (person-only fields from a non-person)', steps: [{ message: m, receive: bobReceives(), expected: { ok: false, error: 'format_invalid', step: 2 } }] })
   }
+  add(
+    await one(
+      'e2e-open-031',
+      'Two own-key entries, the first does not unwrap: accepted with the second',
+      { label: 'open-031', recipients: [{ pub: enc.carol, wrapped: concat(det('open-031 junk a'), det('open-031 junk b')).subarray(0, 48) }, { pub: enc.bob }] },
+      { ok: true },
+      bobReceives({ own_keys: [SEEDS.carol_encryption, SEEDS.bob_encryption] }),
+    ),
+  )
+  add(await one('e2e-open-032', 'Sealed in_reply_to with |', { label: 'open-032', inReplyTo: 'msg_1765620000_aa|bb' }, { ok: false, error: 'format_invalid', step: 6 }))
+  add(await one('e2e-open-033', 'Sealed in_reply_to not a message ID', { label: 'open-033', inReplyTo: 'hello' }, { ok: false, error: 'format_invalid', step: 6 }))
+  add(await one('e2e-open-034', 'envelope.subject not "encrypted" (outer signature over it, so step 1 passes)', { label: 'open-034', envSubject: 'Draft contract for review' }, { ok: false, error: 'format_invalid', step: 2 }))
+  add(await one('e2e-open-035', 'envelope.in_reply_to present (outer signature over it)', { label: 'open-035', envInReplyTo: 'msg_1765620000_aa11bb' }, { ok: false, error: 'format_invalid', step: 2 }))
+  add(await one('e2e-open-036', 'envelope.key_id present but encrypted.sent_at and nonce missing', { label: 'open-036', keyId: 'dev-1', noPersonFields: true }, { ok: false, error: 'format_invalid', step: 2 }))
   add(
     await one(
       'e2e-open-029',
