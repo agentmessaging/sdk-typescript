@@ -147,6 +147,7 @@ interface AMPClient {
 - [Claude Plugin](https://github.com/agentmessaging/claude-plugin) - Claude Code integration
 - [Reference Server](https://github.com/agentmessaging/reference-server) - Standalone server
 - [AI Maestro](https://github.com/23blocks-OS/ai-maestro) - Full reference implementation
+- [CrabMail](https://crabmail.ai) - AMP provider: managed, in your own cloud, or a dedicated instance
 
 ## License
 
