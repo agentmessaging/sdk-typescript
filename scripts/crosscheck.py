@@ -462,7 +462,7 @@ def ch_verify(c):
     s, ask = c["statement"], c.get("ask")
     if set(s) != CH_FIELDS.get(s.get("action")):
         return "format"
-    if any(s[k] != s[k].lower() for k in ("from", "to")) or not re.fullmatch(r"ch_[A-Za-z0-9_-]{21}[AQgw]", s["channel_id"]):
+    if s["from"] == s["to"] or any(s[k] != s[k].lower() or not re.fullmatch(r"[^@\s|]+@[^@\s|]+", s[k]) for k in ("from", "to")) or not re.fullmatch(r"ch_[A-Za-z0-9_-]{21}[AQgw]", s["channel_id"]):
         return "format"
     if s["action"] == "ask" and not timedelta(0) < ch_time(s["expires_at"]) - ch_time(s["at"]) <= timedelta(days=7):
         return "format"

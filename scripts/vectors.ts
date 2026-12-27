@@ -543,6 +543,8 @@ function channelVectors() {
   add('Accept with at after expires_at of the ask', mkAccept('2026-12-20T10:00:01Z'), 'ask_expired', { ask, now: '2026-12-20T10:00:02Z' })
   add('Backdated accept: received after expires_at of the ask', accept, 'ask_expired', { ask, now: '2026-12-21T00:00:00Z', received_at: '2026-12-21T00:00:00Z' })
   add('Decline that names another ask', craft(decline, { ask_sha256: b64(sha256(channelSigningInput(otherAsk))) }), 'ask_mismatch', { ask })
+  add('from and to are the same address', craft(ask, { to: ALICE }), 'format')
+  add('to is not a valid address', craft(ask, { to: 'bob' }), 'format')
   return {
     _description: 'Channel statements (14.18.1). sign_input = "amp-e2e-channel-v1\\n" + JCS(all fields except signature). ask_sha256 = Base64(SHA-256(sign_input of the ask)). In a case, from, to, the public key and to_identity_fingerprint are what the verifier knows; received_at is the clock of a provider.',
     ask: shown(ask),

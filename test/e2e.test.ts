@@ -268,7 +268,7 @@ test('replay: two intakes of one message at the same time, exactly one is accept
 })
 
 test('e2e_channel: every statement case gives the expected result (14.18)', () => {
-  assert.ok(V.e2e_channel.cases.length >= 25)
+  assert.ok(V.e2e_channel.cases.length >= 27)
   for (const c of V.e2e_channel.cases) {
     const r = verifyChannelStatement(c.statement, {
       identityPublicKey: edPub(c.from_identity_public_key_hex), from: c.from, to: c.to, toIdentityFingerprint: c.to_identity_fingerprint,
