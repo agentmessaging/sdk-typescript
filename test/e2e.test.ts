@@ -12,6 +12,8 @@ import {
   verifyKeyBinding,
   createKeyRevocation,
   verifyKeyRevocation,
+  createChannelStatement,
+  verifyChannelStatement,
   createArchiveStatement,
   verifyArchiveStatement,
   fingerprint,
@@ -263,4 +265,20 @@ test('replay: two intakes of one message at the same time, exactly one is accept
   const replay = new MemoryReplayStore(() => Date.parse('2026-12-13T10:00:02Z'))
   const rs = await Promise.all([openFromVector(m.expected.message, m.receive, replay), openFromVector(m.expected.message, m.receive, replay)])
   assert.deepEqual(rs.map((r) => (r.ok ? 'ok' : r.error)).sort(), ['ok', 'replay'])
+})
+
+test('e2e_channel: every statement case gives the expected result (14.18)', () => {
+  assert.ok(V.e2e_channel.cases.length >= 25)
+  for (const c of V.e2e_channel.cases) {
+    const r = verifyChannelStatement(c.statement, {
+      identityPublicKey: edPub(c.from_identity_public_key_hex), from: c.from, to: c.to, toIdentityFingerprint: c.to_identity_fingerprint,
+      now: new Date(c.now), ask: c.ask, ...(c.received_at ? { receivedAt: new Date(c.received_at) } : {}),
+    })
+    assert.equal(r.ok ? 'valid' : r.reason, c.expected === 'valid' ? 'valid' : c.reason, `${c.id} ${c.description}`)
+  }
+})
+
+test('createChannelStatement refuses fields that do not belong to the action', () => {
+  const k = ed25519PrivateFromSeed(new Uint8Array(32).fill(7))
+  assert.throws(() => createChannelStatement({ action: 'end', identityPrivateKey: k, channelId: 'ch_x', from: 'a@b.example', to: 'c@d.example', toIdentityFingerprint: 'x', at: '2026-12-13T10:00:00Z' }))
 })

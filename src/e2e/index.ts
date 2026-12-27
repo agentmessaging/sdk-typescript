@@ -16,6 +16,7 @@ export {
   type ArchiveStatement,
   type Verified,
 } from './keys.ts'
+export { createChannelStatement, verifyChannelStatement, channelAskHash, type ChannelStatement } from './channel.ts'
 export { padme, pad, unpad } from './padding.ts'
 export { seal, innerCanonical, ENCRYPTED_MESSAGE_TEXT, type SealInput, type SealResult, type SealedContent, type EncryptedPayload, type Priority } from './seal.ts'
 export { open, MemoryReplayStore, REPLAY_WINDOW_MS, type OpenInput, type OpenResult, type ReplayStore, type E2ERecord, type StoredMessage } from './open.ts'

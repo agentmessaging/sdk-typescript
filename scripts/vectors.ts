@@ -2,7 +2,7 @@
 // and every "random" value is SHA-256 of a label. `craft` is a second, low-level sealing
 // path that can break one rule at a time for the negative cases; the main vector checks
 // that it gives the same bytes as seal().
-import { createHmac, type KeyObject } from 'node:crypto'
+import { createHmac, createPublicKey, type KeyObject } from 'node:crypto'
 import { b64, b64u, canonicalJson, concat, payloadHash, sha256, utf8 } from '../src/e2e/encoding.ts'
 import { encryptContent, keySchedule, wrapInfo, wrapKey } from '../src/e2e/crypto.ts'
 import {
@@ -21,6 +21,7 @@ import { ENCRYPTED_MESSAGE_TEXT, innerCanonical, outerCanonical, sealWith } from
 import { chachaSeal } from '../src/e2e/crypto.ts'
 import { classifyRecipient, nameCheck, type ClassifyInput } from '../src/e2e/policy.ts'
 import { selectRecipientKey, type CardKeys, type KeyPin } from '../src/e2e/keyselect.ts'
+import { channelSigningInput, createChannelStatement, verifyChannelStatement, type ChannelStatement } from '../src/e2e/channel.ts'
 import type { EncryptionKeyBinding, KeyRevocation } from '../src/e2e/keys.ts'
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
@@ -469,6 +470,88 @@ async function openCases(): Promise<OpenCase[]> {
   return cases
 }
 
+/** 14.18: alice asks bob, bob accepts, alice ends; then cases that break one rule each. */
+function channelVectors() {
+  const fpA = fingerprint(id.alice)
+  const fpB = fingerprint(id.bob)
+  const channelId = 'ch_' + b64u(det('channel id', 16))
+  const now = '2026-12-14T00:00:00Z'
+  const a2b = { identityPrivateKey: id.alice, channelId, from: ALICE, to: BOB, toIdentityFingerprint: fpB }
+  const b2a = { identityPrivateKey: id.bob, channelId, from: BOB, to: ALICE, toIdentityFingerprint: fpA }
+  const ask = createChannelStatement({ ...a2b, action: 'ask', encryptionFingerprint: fingerprint(enc.alice), at: '2026-12-13T10:00:00Z', expiresAt: '2026-12-20T10:00:00Z' })
+  const mkAccept = (at: string, theAsk = ask) => createChannelStatement({ ...b2a, action: 'accept', encryptionFingerprint: fingerprint(enc.bob), at, ask: theAsk })
+  const accept = mkAccept('2026-12-13T12:00:00Z')
+  const end = createChannelStatement({ ...a2b, action: 'end', at: '2026-12-13T18:00:00Z', ask })
+  const decline = createChannelStatement({ ...b2a, action: 'end', at: '2026-12-13T12:00:00Z', ask })
+  /** Any fields, correctly signed: only the rule under test fails. */
+  const craft = (base: ChannelStatement, change: Record<string, unknown>, key = base.from === ALICE ? id.alice : id.bob): any => {
+    const { signature: _s, ...f } = { ...base, ...change } as Record<string, unknown>
+    for (const k of Object.keys(f)) if (f[k] === undefined) delete f[k]
+    return { ...f, signature: signIdentity(key, channelSigningInput(f)) }
+  }
+  const shown = (s: ChannelStatement) => {
+    const { signature: _s, ...f } = s
+    return { jcs: canonicalJson(f), sign_input: Buffer.from(channelSigningInput(f)).toString(), expected: s }
+  }
+  const otherAsk = craft(ask, { at: '2026-12-13T10:00:01Z' })
+  const cases: any[] = []
+  const add = (description: string, statement: any, reason: string | null, o: { ask?: any; now?: string; received_at?: string; toFp?: string; signer?: 'alice' | 'bob' } = {}) => {
+    const fromAlice = (o.signer ?? (statement.from === BOB ? 'bob' : 'alice')) === 'alice'
+    const c = {
+      id: `e2e-channel-${String(cases.length + 1).padStart(3, '0')}`,
+      description,
+      statement,
+      ...(o.ask !== undefined ? { ask: o.ask } : {}),
+      from: fromAlice ? ALICE : BOB,
+      to: fromAlice ? BOB : ALICE,
+      from_identity_public_key_hex: hex(rawPublicKey(fromAlice ? id.alice : id.bob)),
+      to_identity_fingerprint: o.toFp ?? (fromAlice ? fpB : fpA),
+      now: o.now ?? now,
+      ...(o.received_at ? { received_at: o.received_at } : {}),
+      expected: reason === null ? 'valid' : 'invalid',
+      ...(reason === null ? {} : { reason }),
+    }
+    const r = verifyChannelStatement(statement, {
+      identityPublicKey: createPublicKey(fromAlice ? id.alice : id.bob), from: c.from, to: c.to, toIdentityFingerprint: c.to_identity_fingerprint,
+      now: new Date(c.now), ask: o.ask, ...(o.received_at ? { receivedAt: new Date(o.received_at) } : {}),
+    })
+    if ((r.ok ? null : r.reason) !== reason) throw new Error(`${c.id} ${description}: ${r.ok ? 'valid' : r.reason}, wanted ${reason}`)
+    cases.push(c)
+  }
+  add('A valid ask', ask, null)
+  add('A valid accept, received in time', accept, null, { ask, received_at: '2026-12-13T12:00:01Z' })
+  add('A valid end by the agent that asked', end, null, { ask })
+  add('A valid end by the agent that was asked: before an accept it is a decline', decline, null, { ask })
+  add('The ask and accept of an active channel, checked after the ask expired', accept, null, { ask, now: '2027-02-01T00:00:00Z' })
+  add('Field changed after signing', { ...ask, expires_at: '2026-12-19T10:00:00Z' }, 'signature_invalid')
+  add('Signed by mallory in the name of alice', craft(ask, {}, id.mallory), 'signature_invalid')
+  add('Signed over the JCS without the domain separator', { ...ask, signature: signIdentity(id.alice, channelSigningInput(ask).subarray('amp-e2e-channel-v1\n'.length)) }, 'signature_invalid')
+  add('Ask for another address of the same agent', craft(ask, { to: 'bob2@beta.example.net' }), 'address_mismatch')
+  add('Ask that names another identity key for bob', craft(ask, { to_identity_fingerprint: fingerprint(id.mallory) }), 'identity_mismatch')
+  add('at is more than 5 minutes in the future', craft(ask, { at: '2026-12-14T00:05:01Z' }), 'created_in_future')
+  add('at is exactly 5 minutes in the future', craft(ask, { at: '2026-12-14T00:05:00Z' }), null)
+  add('Ask that lives longer than 7 days', craft(ask, { expires_at: '2026-12-20T10:00:01Z' }), 'format')
+  add('Ask with expires_at not after at', craft(ask, { expires_at: '2026-12-13T10:00:00Z' }), 'format')
+  add('Ask with a field that belongs to an accept', craft(ask, { ask_sha256: accept.ask_sha256 }), 'format')
+  add('Accept without from_encryption_fingerprint', craft(accept, { from_encryption_fingerprint: undefined }), 'format', { ask })
+  add('Unknown action', craft(ask, { action: 'renew' }), 'format')
+  add('Address not in lowercase', craft(ask, { to: 'Bob@beta.example.net' }), 'format')
+  add('channel_id with 15 bytes', craft(ask, { channel_id: 'ch_' + b64u(det('channel id', 15)) }), 'format')
+  add('Accept of another ask with the same channel_id', mkAccept('2026-12-13T12:00:00Z', otherAsk), 'ask_mismatch', { ask })
+  add('Accept with another channel_id', craft(accept, { channel_id: 'ch_' + b64u(det('channel id 2', 16)) }), 'ask_mismatch', { ask })
+  add('Accept signed by the agent that asked', createChannelStatement({ ...a2b, action: 'accept', encryptionFingerprint: fingerprint(enc.alice), at: '2026-12-13T12:00:00Z', ask }), 'ask_mismatch', { ask })
+  add('Accept with at after expires_at of the ask', mkAccept('2026-12-20T10:00:01Z'), 'ask_expired', { ask, now: '2026-12-20T10:00:02Z' })
+  add('Backdated accept: received after expires_at of the ask', accept, 'ask_expired', { ask, now: '2026-12-21T00:00:00Z', received_at: '2026-12-21T00:00:00Z' })
+  add('Decline that names another ask', craft(decline, { ask_sha256: b64(sha256(channelSigningInput(otherAsk))) }), 'ask_mismatch', { ask })
+  return {
+    _description: 'Channel statements (14.18.1). sign_input = "amp-e2e-channel-v1\\n" + JCS(all fields except signature). ask_sha256 = Base64(SHA-256(sign_input of the ask)). In a case, from, to, the public key and to_identity_fingerprint are what the verifier knows; received_at is the clock of a provider.',
+    ask: shown(ask),
+    accept: shown(accept),
+    end: shown(end),
+    cases,
+  }
+}
+
 function bindingNegatives() {
   const now = '2026-12-13T10:00:00Z'
   const mk = (o: { created?: string; expires?: string; signer?: KeyObject }) =>
@@ -676,5 +759,6 @@ export async function buildVectors() {
     e2e_open: await openCases(),
     e2e_key_selection: keySelectionCases(),
     e2e_internal: internalCases(),
+    e2e_channel: channelVectors(),
   }
 }
