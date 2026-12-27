@@ -9,8 +9,10 @@ RFC 9180 (pyca has no HPKE) and is first checked against RFC 9180 A.2.1.
 
     pip install cryptography && python3 scripts/crosscheck.py
 """
-import base64, hashlib, hmac, json, sys
+import base64, hashlib, hmac, json, re, sys
+from datetime import datetime, timedelta
 from pathlib import Path
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
@@ -443,6 +445,55 @@ for c in V["e2e_open"]:
         if want.get("ok") and "history" not in want:
             cmp.pop("history", None)
         check(f"{c['id']} step {i + 1}", cmp, want)
+
+# --- channel statements (14.18)
+CH = V["e2e_channel"]
+CH_COMMON = {"action", "channel_id", "from", "to", "from_identity_fingerprint", "to_identity_fingerprint", "at", "signature"}
+CH_FIELDS = {
+    "ask": CH_COMMON | {"from_encryption_fingerprint", "expires_at"},
+    "accept": CH_COMMON | {"from_encryption_fingerprint", "ask_sha256"},
+    "end": CH_COMMON | {"ask_sha256"},
+}
+ch_input = lambda s: b"amp-e2e-channel-v1\n" + canon({k: v for k, v in s.items() if k != "signature"}).encode()
+ch_time = lambda t: datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ")
+
+
+def ch_verify(c):
+    s, ask = c["statement"], c.get("ask")
+    if set(s) != CH_FIELDS.get(s.get("action")):
+        return "format"
+    if s["from"] == s["to"] or any(s[k] != s[k].lower() or not re.fullmatch(r"[^@\s|]+@[^@\s|]+", s[k]) for k in ("from", "to")) or not re.fullmatch(r"ch_[A-Za-z0-9_-]{21}[AQgw]", s["channel_id"]):
+        return "format"
+    if s["action"] == "ask" and not timedelta(0) < ch_time(s["expires_at"]) - ch_time(s["at"]) <= timedelta(days=7):
+        return "format"
+    if (s["from"], s["to"]) != (c["from"], c["to"]):
+        return "address_mismatch"
+    raw = bytes.fromhex(c["from_identity_public_key_hex"])
+    if (s["from_identity_fingerprint"], s["to_identity_fingerprint"]) != (fp(raw), c["to_identity_fingerprint"]):
+        return "identity_mismatch"
+    try:
+        Ed25519PublicKey.from_public_bytes(raw).verify(base64.b64decode(s["signature"]), ch_input(s))
+    except InvalidSignature:
+        return "signature_invalid"
+    if ch_time(s["at"]) > ch_time(c["now"]) + timedelta(minutes=5):
+        return "created_in_future"
+    if s["action"] == "ask":
+        return None
+    pairs = [(ask["to"], ask["from"])] + ([(ask["from"], ask["to"])] if s["action"] == "end" else [])
+    if s["channel_id"] != ask["channel_id"] or s["ask_sha256"] != b64(sha(ch_input(ask))) or (s["from"], s["to"]) not in pairs:
+        return "ask_mismatch"
+    if s["action"] == "accept" and max(ch_time(s["at"]), ch_time(c.get("received_at", s["at"]))) > ch_time(ask["expires_at"]):
+        return "ask_expired"
+    return None
+
+
+for name in ("ask", "accept", "end"):
+    g = CH[name]
+    check(f"channel {name} sign_input", ch_input(g["expected"]).decode(), g["sign_input"])
+    signer = "bob" if name == "accept" else "alice"
+    check(f"channel {name} signature", b64(ed(V["keys"][f"{signer}_identity_hex"]).sign(ch_input(g["expected"]))), g["expected"]["signature"])
+for c in CH["cases"]:
+    check(f"{c['id']}", ch_verify(c), c.get("reason"))
 
 print(f"\n{'FAILED: ' + str(fails) if fails else 'all checks agree'}")
 sys.exit(1 if fails else 0)
