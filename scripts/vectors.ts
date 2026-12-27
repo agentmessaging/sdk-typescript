@@ -580,8 +580,9 @@ function keySelectionCases() {
   const OLD = K('old', '2026-11-01T00:00:00Z')
   const NEW = K('new', '2026-12-01T00:00:00Z')
   const NEWER = K('newer', '2026-12-10T00:00:00Z')
+  const NEWEST = K('newest', '2026-12-12T00:00:00Z')
   const pinOn = (k: EncryptionKeyBinding, pinnedAt = '2026-12-02T00:00:00Z'): KeyPin => ({ fingerprint: k.fingerprint, created_at: k.created_at, expires_at: k.expires_at, pinned_at: pinnedAt })
-  const rev = (k: EncryptionKeyBinding, sup?: EncryptionKeyBinding) => ({ fingerprint: k.fingerprint, superseded_by: sup?.fingerprint }) as unknown as KeyRevocation
+  const rev = (k: EncryptionKeyBinding, sup?: EncryptionKeyBinding, at = '2026-12-11T00:00:00Z') => ({ fingerprint: k.fingerprint, revoked_at: at, superseded_by: sup?.fingerprint }) as unknown as KeyRevocation
   const now = '2026-12-13T10:00:00Z'
   const raw: Array<{ id: string; description: string; served: EncryptionKeyBinding[]; revocations?: KeyRevocation[]; pin?: KeyPin; card?: CardKeys; now?: string }> = [
     { id: 'e2e-keysel-001', description: 'No pin: the newest key by created_at', served: [OLD, NEW] },
@@ -590,11 +591,13 @@ function keySelectionCases() {
     { id: 'e2e-keysel-004', description: 'Resolution drops every key of a pinned address', served: [], pin: pinOn(NEW) },
     { id: 'e2e-keysel-005', description: 'Signed key revocation of the newest key with superseded_by, which is served', served: [OLD, NEWER], revocations: [rev(NEW, NEWER)], pin: pinOn(NEW) },
     { id: 'e2e-keysel-006', description: 'Signed key revocation of the newest key; resolution serves only an older key', served: [OLD], revocations: [rev(NEW)], pin: pinOn(NEW) },
-    { id: 'e2e-keysel-007', description: 'Signed key revocation names a superseded_by key that resolution does not serve', served: [OLD, NEWER], revocations: [rev(NEW, K('missing', '2026-12-11T00:00:00Z'))], pin: pinOn(NEW) },
+    { id: 'e2e-keysel-007', description: 'Signed key revocation names a superseded_by key that resolution does not serve, and no served key was made after the revocation', served: [OLD, NEWER], revocations: [rev(NEW, K('missing', '2026-12-11T00:00:00Z'))], pin: pinOn(NEW) },
     { id: 'e2e-keysel-008', description: 'Agent Card issued before the pin: ignored', served: [OLD], pin: pinOn(NEW), card: { issued_at: '2026-12-01T12:00:00Z', encryption_keys: [OLD.fingerprint] } },
     { id: 'e2e-keysel-009', description: 'Fresh Agent Card names an older key: the only signed way back', served: [OLD], pin: pinOn(NEW), card: { issued_at: '2026-12-12T00:00:00Z', encryption_keys: [OLD.fingerprint] } },
     { id: 'e2e-keysel-010', description: 'Fresh Agent Card with no encryption key: a deliberate stop', served: [], pin: pinOn(NEW), card: { issued_at: '2026-12-12T00:00:00Z', encryption_keys: [] } },
     { id: 'e2e-keysel-012', description: 'Signed revocation of the newest key names an older key as superseded_by: not followed', served: [OLD], revocations: [rev(NEW, OLD)], pin: pinOn(NEW) },
+    { id: 'e2e-keysel-013', description: 'Replaced twice: the superseded_by key was revoked too, and a key made after the first revocation is served', served: [NEWEST], revocations: [rev(NEW, NEWER, '2026-12-10T00:00:00Z'), rev(NEWER, NEWEST, '2026-12-12T00:00:00Z')], pin: pinOn(NEW) },
+    { id: 'e2e-keysel-014', description: 'The superseded_by key expired and is not served; a key made after the revocation is', served: [NEWEST], revocations: [rev(NEW, NEWER, '2026-12-10T00:00:00Z')], pin: pinOn(NEW) },
     { id: 'e2e-keysel-011', description: 'Pinned key expired; only an older key served', served: [OLD], pin: { ...pinOn(NEW), expires_at: '2026-12-12T00:00:00Z' } },
   ]
   return raw.map((c) => {
@@ -602,7 +605,7 @@ function keySelectionCases() {
     return {
       ...c,
       served: c.served.map((k) => ({ fingerprint: k.fingerprint, created_at: k.created_at, expires_at: k.expires_at })),
-      revocations: c.revocations?.map((x) => ({ fingerprint: x.fingerprint, ...(x.superseded_by ? { superseded_by: x.superseded_by } : {}) })),
+      revocations: c.revocations?.map((x) => ({ fingerprint: x.fingerprint, revoked_at: x.revoked_at, ...(x.superseded_by ? { superseded_by: x.superseded_by } : {}) })),
       now: c.now ?? now,
       expected: r.action === 'use' ? { action: 'use', fingerprint: r.binding.fingerprint } : { action: r.action },
     }
@@ -612,6 +615,7 @@ function keySelectionCases() {
       'e2e-keysel-001': 'use:new', 'e2e-keysel-002': 'use:newer', 'e2e-keysel-003': 'pin_conflict', 'e2e-keysel-004': 'pin_conflict',
       'e2e-keysel-005': 'use:newer', 'e2e-keysel-006': 'pin_conflict', 'e2e-keysel-007': 'pin_conflict', 'e2e-keysel-008': 'pin_conflict',
       'e2e-keysel-009': 'use:old', 'e2e-keysel-010': 'stopped', 'e2e-keysel-011': 'pin_conflict', 'e2e-keysel-012': 'pin_conflict',
+      'e2e-keysel-013': 'use:newest', 'e2e-keysel-014': 'use:newest',
     }
     const got = c.expected.action === 'use' ? 'use:' + (c.expected as { fingerprint: string }).fingerprint.slice(7).replace(/A+=$/, '') : c.expected.action
     if (got !== want[c.id]) throw new Error(`${c.id}: got ${got}, want ${want[c.id]}`)

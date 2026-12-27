@@ -61,10 +61,14 @@ export function selectRecipientKey(i: {
     if (i.card.encryption_keys.length === 0) return { action: 'stopped' }
     return use(newest(live.filter((k) => i.card!.encryption_keys.includes(k.fingerprint))), 'fresh card names no served key')
   }
-  // 2. A signed revocation of the pinned key: only superseded_by, or a later key.
+  // 2. A signed revocation of the pinned key: superseded_by. When that key is gone (replaced again, expired), a key made
+  // after the revocation. With no superseded_by: the newest later key.
   const rev = revoked.get(pin.fingerprint)
   if (rev) {
-    if (rev.superseded_by !== undefined) return use(later.find((k) => k.fingerprint === rev.superseded_by), 'superseded_by key not served, or not later than the revoked key')
+    if (rev.superseded_by !== undefined) {
+      const after = later.filter((k) => t(k.created_at) >= t(rev.revoked_at))
+      return use(later.find((k) => k.fingerprint === rev.superseded_by) ?? newest(after), 'superseded_by key not served or not later than the revoked key, and no key made after the revocation')
+    }
     return use(newest(later), 'revoked, and no later key served')
   }
   // 1. Expired: never back to an earlier key.
